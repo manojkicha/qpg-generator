@@ -93,6 +93,31 @@ class BookService:
         result = await session.execute(query)
         return sorted([r[0] for r in result.all() if r[0]])
 
+    async def get_book(self, session: AsyncSession, tenant_id: str, book_id: str) -> Optional[Book]:
+        """Returns a tenant's book in any status, or None if not found or IDs are invalid."""
+        from uuid import UUID
+        try:
+            t_id, b_id = UUID(tenant_id), UUID(book_id)
+        except ValueError:
+            return None
+        book = await session.get(Book, b_id)
+        return book if book and book.tenant_id == t_id else None
+
+    async def list_books_by_status(
+        self, session: AsyncSession, tenant_id: str, status: Optional[BookStatus] = None
+    ) -> List[Book]:
+        """Lists a tenant's books in any status (or one status), newest first."""
+        from uuid import UUID
+        try:
+            t_id = UUID(tenant_id)
+        except ValueError:
+            return []
+        query = select(Book).where(Book.tenant_id == t_id)
+        if status is not None:
+            query = query.where(Book.status == status)
+        result = await session.execute(query.order_by(Book.created_at.desc()))
+        return list(result.scalars().all())
+
     async def list_books(self, session: AsyncSession, tenant_id: str, grade: str, subject: str) -> List[BookResponse]:
         """Lists all READY books for a tenant, grade, and subject."""
         from uuid import UUID

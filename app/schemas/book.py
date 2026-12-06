@@ -57,6 +57,21 @@ class BookResponse(BookBase):
         # PostgreSQL returns UUID objects for these columns
         return str(value) if isinstance(value, UUID) else value
 
+class BookStatusResponse(BaseModel):
+    """Ingestion status of a book, whatever its state (processing, ready or failed)."""
+    book_id: str
+    title: str
+    grade: str
+    subject: str
+    source_document_id: str
+    status: BookStatus
+    error_message: Optional[str] = None
+    chunk_count: Optional[int] = Field(
+        None, description="Chunks stored in the vector store; null if it could not be read"
+    )
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
 class BookUploadResponse(BaseModel):
     """Schema for the initial upload response."""
     book_id: str

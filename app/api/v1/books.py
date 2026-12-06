@@ -5,13 +5,17 @@ from pathlib import Path
 from typing import List
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import async_session_factory
-from app.schemas.book import BookResponse, BookUploadResponse, BulkBookIngestRequest
+from typing import Optional
+
+from app.models.book import Book, BookStatus
+from app.schemas.book import BookResponse, BookStatusResponse, BookUploadResponse, BulkBookIngestRequest
 from app.services.book_service import BookService
 from app.services.ingestion_service import IngestionService
+from app.services.vector_store import get_vector_store
 
 logger = logging.getLogger(__name__)
 
@@ -241,3 +245,69 @@ async def ingest_from_url_and_finalize_book(
             await ingestion.close()
 
 
+
+
+async def _chunk_counts(books: List[Book]) -> dict:
+    """Chunk count per source document; None when the vector store can't be read."""
+    counts = {}
+    store = get_vector_store()
+    try:
+        for book in books:
+            doc_id = str(book.source_document_id)
+            try:
+                counts[doc_id] = await store.count_chunks(doc_id)
+            except Exception as e:
+                logger.warning("Could not count chunks for document %s: %s", doc_id, e)
+                counts[doc_id] = None
+    finally:
+        await store.close()
+    return counts
+
+
+def _to_status_response(book: Book, chunk_count: Optional[int]) -> BookStatusResponse:
+    return BookStatusResponse(
+        book_id=str(book.id),
+        title=book.title,
+        grade=book.grade,
+        subject=book.subject,
+        source_document_id=str(book.source_document_id),
+        status=book.status,
+        error_message=book.error_message,
+        chunk_count=chunk_count,
+        created_at=book.created_at,
+        updated_at=book.updated_at,
+    )
+
+
+@router.get(
+    "",
+    response_model=List[BookStatusResponse],
+    summary="List a tenant's books with their ingestion status",
+)
+async def list_book_statuses(
+    tenant_id: str,
+    status_filter: Optional[BookStatus] = Query(None, alias="status"),
+    db: AsyncSession = Depends(get_db),
+):
+    """All books of the tenant (newest first), optionally only `processing`, `ready` or `failed`."""
+    books = await BookService().list_books_by_status(db, tenant_id, status_filter)
+    counts = await _chunk_counts(books) if books else {}
+    return [_to_status_response(b, counts.get(str(b.source_document_id))) for b in books]
+
+
+@router.get(
+    "/{book_id}",
+    response_model=BookStatusResponse,
+    summary="Get a book's ingestion status",
+)
+async def get_book_status(
+    book_id: str,
+    tenant_id: str,
+    db: AsyncSession = Depends(get_db),
+):
+    """Status (`processing`, `ready` or `failed`), error message and stored chunk count of one book."""
+    book = await BookService().get_book(db, tenant_id, book_id)
+    if not book:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Book {book_id} not found")
+    counts = await _chunk_counts([book])
+    return _to_status_response(book, counts.get(str(book.source_document_id)))
