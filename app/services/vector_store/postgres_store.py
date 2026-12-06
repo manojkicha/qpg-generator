@@ -42,6 +42,7 @@ See https://github.com/pgvector/pgvector for installation instructions.
 import asyncio
 import json
 import logging
+import re
 import uuid
 from typing import Optional
 from datetime import datetime, timezone
@@ -88,6 +89,10 @@ class PostgresStore(VectorStoreClient):
         if db_url.startswith("postgresql") or db_url.startswith("postgres"):
             # Drop a SQLAlchemy driver suffix such as "+asyncpg"
             scheme, rest = db_url.split("://", 1)
+            # SQLAlchemy+asyncpg URLs use "ssl=", but a raw asyncpg DSN only knows
+            # "sslmode=" and sends unknown params to the server as settings
+            # ("parameter "ssl" cannot be changed now").
+            rest = re.sub(r"([?&])ssl=", r"\1sslmode=", rest)
             return f"{scheme.split('+')[0]}://{rest}"
 
         host = settings.postgres_host
