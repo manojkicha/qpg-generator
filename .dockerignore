@@ -12,3 +12,5 @@ output/
 tests/
 *.log
 .claude/
+*.db
+*.db-journal

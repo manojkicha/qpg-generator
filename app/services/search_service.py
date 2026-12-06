@@ -44,6 +44,7 @@ class SearchService:
         document_id: str,
         top_k: int = 5,
         filter_category: Optional[str] = None,
+        filter_chapter: Optional[str] = None,
     ) -> list[SearchResult]:
         """Perform hybrid search over the eBook content for one document.
 
@@ -62,7 +63,18 @@ class SearchService:
             document_id=document_id,
             top_k=top_k,
             filter_category=filter_category,
+            filter_chapter=filter_chapter,
         )
+
+    async def list_chapters(self, document_id: str) -> list[str]:
+        """Distinct chapter names indexed for a document, in reading order."""
+        return await self.get_vector_store().list_chapters(document_id)
+
+    async def get_document_chunks(self, document_id: str) -> list[tuple[str, str]]:
+        return await self.get_vector_store().get_document_chunks(document_id)
+
+    async def set_chunk_chapters(self, document_id: str, chapters: dict) -> int:
+        return await self.get_vector_store().set_chunk_chapters(document_id, chapters)
 
     async def close(self) -> None:
         if self._vector_store:

@@ -28,9 +28,10 @@ def create_app() -> FastAPI:
     )
 
     # Add CORS middleware to allow the frontend to communicate with the backend
+    # Origins come from CORS_ALLOWED_ORIGINS; set it to the UI's URL in production
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],  # In production, replace with ["http://localhost:8443"]
+        allow_origins=[o.strip() for o in settings.cors_allowed_origins.split(",") if o.strip()],
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],

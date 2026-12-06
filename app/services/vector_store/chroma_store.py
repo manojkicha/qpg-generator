@@ -86,19 +86,25 @@ class ChromaStore(VectorStoreClient):
         document_id: str,
         top_k: int = 5,
         filter_category: Optional[str] = None,
+        filter_chapter: Optional[str] = None,
     ) -> list[VectorSearchResult]:
         client = await self._get_client()
         collection = await self._get_collection(client)
 
-        where_filter: dict | None = None
+        conditions = []
         if document_id:
-            where_filter = {"source_document_id": {"$eq": document_id}}
-
+            conditions.append({"source_document_id": {"$eq": document_id}})
         if filter_category is not None:
-            if where_filter is None:
-                where_filter = {"topic": {"$eq": filter_category}}
-            else:
-                where_filter["topic"] = {"$eq": filter_category}
+            conditions.append({"topic": {"$eq": filter_category}})
+        if filter_chapter is not None:
+            conditions.append({"chapter": {"$eq": filter_chapter}})
+
+        # Chroma needs $and to combine more than one condition
+        where_filter: dict | None = None
+        if len(conditions) == 1:
+            where_filter = conditions[0]
+        elif conditions:
+            where_filter = {"$and": conditions}
 
         results = await asyncio.to_thread(
             collection.query,
@@ -132,6 +138,26 @@ class ChromaStore(VectorStoreClient):
 
         logger.info("Chroma search returned %d results", len(search_results))
         return search_results
+
+    async def list_chapters(self, document_id: str) -> list[str]:
+        client = await self._get_client()
+        collection = await self._get_collection(client)
+        results = await asyncio.to_thread(
+            collection.get,
+            where={"source_document_id": {"$eq": document_id}},
+            include=["metadatas"],
+        )
+
+        first_page: dict[str, float] = {}
+        for meta in results.get("metadatas") or []:
+            chapter = (meta or {}).get("chapter")
+            if not chapter:
+                continue
+            page = meta.get("page_start")
+            page = float(page) if page is not None else float("inf")
+            first_page[chapter] = min(first_page.get(chapter, page), page)
+
+        return sorted(first_page, key=lambda c: (first_page[c], c))
 
     async def count_chunks(self, document_id: str) -> int:
         """Count the number of chunks for a specific document."""

@@ -313,3 +313,54 @@ def build_question_type_instruction(question_type: str) -> str:
             "Use clear, unambiguous language and provide a complete answer outline."
         ),
     )
+
+
+# ─── MCQ exams ──────────────────────────────────────────────────────────────────
+
+MCQ_SYSTEM_PROMPT = """You are an expert teacher writing multiple-choice questions for a school exam.
+
+Rules for every question:
+- Base it ONLY on the source context provided. Do not use facts that are not supported by it.
+- Exactly 4 options. Exactly one option is correct. All options must be distinct and plausible.
+- Do not use "All of the above", "None of the above" or "Both A and B" style options.
+- Do not prefix options with letters or numbers ("A)", "(a)", "1." etc.).
+- "answer" must be copied EXACTLY from one of the 4 options.
+- The question must be self-contained and unambiguous, and must not refer to "the passage", "the text", "the chapter" or "the book".
+- Ask about the subject matter itself (facts, concepts, examples), never about the chapter's title or topic.
+
+Difficulty levels:
+- easy: direct recall of a single fact, definition or term from the context.
+- medium: understanding or application — apply a concept, interpret, compare, or a one-step calculation.
+- hard: analysis — multi-step reasoning or calculation, combining two or more concepts, or a tricky scenario.
+
+Return ONLY a JSON object of this form, with no other text:
+{"questions": [{"question": "...", "options": ["...", "...", "...", "..."], "answer": "..."}]}"""
+
+
+def build_mcq_prompt(
+    *,
+    grade: str,
+    subject: str,
+    chapter: str,
+    difficulty: str,
+    count: int,
+    context: str,
+    avoid: list[str],
+) -> str:
+    """User prompt for one batch of MCQs from one chapter at one difficulty."""
+    avoid_text = ""
+    if avoid:
+        avoid_text = (
+            "\nThese questions already exist. Do NOT repeat them or ask about the same fact:\n"
+            + "\n".join(f"- {q}" for q in avoid)
+            + "\n"
+        )
+    return (
+        f"Grade: {grade}\n"
+        f"Subject: {subject}\n"
+        f"Chapter: {chapter}\n"
+        f"Difficulty: {difficulty}\n\n"
+        f"Write exactly {count} {difficulty} multiple-choice question(s) from the source context below.\n"
+        f"{avoid_text}\n"
+        f"Source context:\n\"\"\"\n{context or 'No source context available; use standard ' + grade + ' ' + subject + ' syllabus content for this chapter.'}\n\"\"\""
+    )

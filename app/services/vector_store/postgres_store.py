@@ -86,7 +86,9 @@ class PostgresStore(VectorStoreClient):
         """
         db_url = settings.database_url
         if db_url.startswith("postgresql") or db_url.startswith("postgres"):
-            return db_url
+            # Drop a SQLAlchemy driver suffix such as "+asyncpg"
+            scheme, rest = db_url.split("://", 1)
+            return f"{scheme.split('+')[0]}://{rest}"
 
         host = settings.postgres_host
         port = settings.postgres_port
@@ -308,6 +310,7 @@ class PostgresStore(VectorStoreClient):
         document_id: str,
         top_k: int = 5,
         filter_category: Optional[str] = None,
+        filter_chapter: Optional[str] = None,
     ) -> list[VectorSearchResult]:
         """Search for similar vectors using cosine similarity."""
         pool = await self._get_pool()
@@ -324,6 +327,11 @@ class PostgresStore(VectorStoreClient):
             if filter_category:
                 where_conditions.append(f"topic = ${param_idx}")
                 params.append(filter_category)
+                param_idx += 1
+
+            if filter_chapter:
+                where_conditions.append(f"chapter = ${param_idx}")
+                params.append(filter_chapter)
                 param_idx += 1
 
             where_clause = " AND ".join(where_conditions)
@@ -388,6 +396,58 @@ class PostgresStore(VectorStoreClient):
                 document_id,
             )
             return result or 0
+
+    async def get_document_chunks(self, document_id: str) -> list[tuple[str, str]]:
+        """Chunks in reading order (ingestion ids end with _chunk_<n>)."""
+        pool = await self._get_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                f"""
+                SELECT chunk_id, content FROM {self._table_name}
+                WHERE source_document_id = $1
+                ORDER BY NULLIF(regexp_replace(chunk_id, '^.*_chunk_', ''), '')::int NULLS LAST, chunk_id
+                """,
+                document_id,
+            )
+            return [(row["chunk_id"], row["content"]) for row in rows]
+
+    async def set_chunk_chapters(self, document_id: str, chapters: dict[str, Optional[str]]) -> int:
+        if not chapters:
+            return 0
+        pool = await self._get_pool()
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                result = await conn.execute(
+                    f"""
+                    UPDATE {self._table_name} AS t SET chapter = v.chapter
+                    FROM unnest($2::text[], $3::text[]) AS v(chunk_id, chapter)
+                    WHERE t.source_document_id = $1 AND t.chunk_id = v.chunk_id
+                    """,
+                    document_id, list(chapters.keys()), list(chapters.values()),
+                )
+            return int(result.split()[-1])
+
+    async def list_chapters(self, document_id: str) -> list[str]:
+        """Distinct chapters for a document, ordered by first page then name."""
+        pool = await self._get_pool()
+        async with pool.acquire() as conn:
+            exists = await conn.fetchval(
+                "SELECT to_regclass($1::text) IS NOT NULL", self._table_name
+            )
+            if not exists:
+                return []
+
+            rows = await conn.fetch(
+                f"""
+                SELECT chapter, MIN(page_start) AS first_page
+                FROM {self._table_name}
+                WHERE source_document_id = $1 AND chapter IS NOT NULL AND chapter <> ''
+                GROUP BY chapter
+                ORDER BY first_page NULLS LAST, chapter
+                """,
+                document_id,
+            )
+            return [row["chapter"] for row in rows]
 
     async def close(self) -> None:
         """Close the connection pool."""

@@ -1,6 +1,7 @@
 """Configuration for the Question Paper Generator using pydantic-settings."""
 
 from functools import lru_cache
+from urllib.parse import quote as urlquote
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -73,8 +74,15 @@ class Settings(BaseSettings):
     azure_blob_container: str = "source-documents"
 
     # ─── Database ──────────────────────────────────────────────────────────────
-    database_url: str = "sqlite+aiosqlite:///question_paper.db"
+    # App tables (books, users, exams, ...). Leave DATABASE_URL empty to use the
+    # PostgreSQL server from POSTGRES_* above (when POSTGRES_PASSWORD is set),
+    # otherwise the local SQLite file. See `app_database_url`.
+    database_url: str = ""
     redis_url: str = "redis://localhost:6379/0"
+    # Connection pool (PostgreSQL). Students fetching papers at exam start hit the
+    # DB together, so connections are reused. 0 = no pooling (NullPool).
+    db_pool_size: int = 10
+    db_max_overflow: int = 20
 
     # ─── Langfuse ──────────────────────────────────────────────────────────────
     langfuse_public_key: str = ""
@@ -89,6 +97,60 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     secret_key: str
 
+    # ─── Authentication ────────────────────────────────────────────────────────
+    access_token_expire_minutes: int = 60 * 24  # 24 hours
+    password_hash_iterations: int = 600_000  # PBKDF2-SHA256 (OWASP recommendation)
+    # Comma-separated browser origins allowed to call the API, e.g.
+    # "https://exams.example.com,http://localhost:8443". "*" allows any origin.
+    cors_allowed_origins: str = "*"
+
+    # First admin account, created at startup if the username doesn't exist.
+    # Leave empty to skip. tenant_id must be a UUID (same as books.tenant_id).
+    bootstrap_admin_username: str = ""
+    bootstrap_admin_password: str = ""
+    bootstrap_admin_tenant_id: str = ""
+    bootstrap_admin_full_name: str = "Administrator"
+
+    # ─── MCQ Exams ─────────────────────────────────────────────────────────────
+    # False: exam endpoints only check the token is valid (signature + expiry);
+    #        tenant and user details are taken from the request.
+    # True:  token must carry sub/role/tenant_id from /auth/login, the role must
+    #        fit the endpoint, and request user details must match the token.
+    exam_require_user_claims: bool = False
+    mcq_max_questions: int = 200     # per exam
+    mcq_batch_size: int = 5          # MCQs requested per LLM call
+    mcq_llm_concurrency: int = 4     # LLM calls in flight per process
+    mcq_max_retries: int = 4         # extra LLM calls per chapter/difficulty to fill shortfalls
+    mcq_context_chunks: int = 10     # chunks retrieved per chapter as source context
+
+
+    @property
+    def uses_postgres_app_db(self) -> bool:
+        if self.database_url:
+            return self.database_url.startswith(("postgresql", "postgres"))
+        return bool(self.postgres_password)
+
+    def postgres_sqlalchemy_url(self, driver: str = "asyncpg") -> str:
+        """SQLAlchemy URL for the POSTGRES_* server with the given driver (asyncpg or psycopg)."""
+        auth = self.postgres_user
+        if self.postgres_password:
+            auth += f":{urlquote(self.postgres_password, safe='')}"
+        url = f"postgresql+{driver}://{auth}@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
+        if self.postgres_ssl_mode:
+            # asyncpg takes `ssl`, psycopg takes `sslmode`
+            url += f"?{'ssl' if driver == 'asyncpg' else 'sslmode'}={self.postgres_ssl_mode}"
+        return url
+
+    @property
+    def app_database_url(self) -> str:
+        """Async SQLAlchemy URL for the app tables."""
+        if self.database_url:
+            if self.database_url.startswith(("postgresql://", "postgres://")):
+                return "postgresql+asyncpg://" + self.database_url.split("://", 1)[1]
+            return self.database_url
+        if self.postgres_password:
+            return self.postgres_sqlalchemy_url("asyncpg")
+        return "sqlite+aiosqlite:///question_paper.db"
 
 
 @lru_cache()

@@ -36,6 +36,7 @@ class LocalVectorStore(VectorStoreClient):
         document_id: str,
         top_k: int = 5,
         filter_category: Optional[str] = None,
+        filter_chapter: Optional[str] = None,
     ) -> list[VectorSearchResult]:
         records = LocalVectorStore._chunks_by_document.get(document_id, [])
         if not records:
@@ -51,6 +52,8 @@ class LocalVectorStore(VectorStoreClient):
         scored = []
         for record in records:
             if filter_category and record.topic and filter_category.lower() not in record.topic.lower():
+                continue
+            if filter_chapter and record.chapter != filter_chapter:
                 continue
             scored.append((cosine_sim(query_vector, record.embedding), record))
 
@@ -71,3 +74,22 @@ class LocalVectorStore(VectorStoreClient):
 
         logger.info("Local search returned %d results", len(results))
         return results
+
+    async def count_chunks(self, document_id: str) -> int:
+        return len(LocalVectorStore._chunks_by_document.get(document_id, []))
+
+    async def get_document_chunks(self, document_id: str) -> list[tuple[str, str]]:
+        return [(r.id, r.content) for r in LocalVectorStore._chunks_by_document.get(document_id, [])]
+
+    async def set_chunk_chapters(self, document_id: str, chapters: dict[str, Optional[str]]) -> int:
+        updated = 0
+        for record in LocalVectorStore._chunks_by_document.get(document_id, []):
+            if record.id in chapters:
+                record.chapter = chapters[record.id]
+                updated += 1
+        return updated
+
+    async def list_chapters(self, document_id: str) -> list[str]:
+        records = LocalVectorStore._chunks_by_document.get(document_id, [])
+        # Records are kept in ingestion order, so first appearance = reading order
+        return list(dict.fromkeys(r.chapter for r in records if r.chapter))

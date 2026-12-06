@@ -365,7 +365,7 @@ class IngestionService:
         buffer: list[str] = []
         page_start = 1
 
-        heading_pattern = re.compile(r"^((Chapter|Section|Topic|Module|Part)\s+\d+|^\d+[\s.:])\s*", re.IGNORECASE)
+        heading_pattern = re.compile(r"^(Chapter|Lesson|Unit|Section|Topic|Module|Part)\s+\d+\b", re.IGNORECASE)
         subheading_pattern = re.compile(r"^\d+\.\d+\s+", re.IGNORECASE)
 
         for page_num, text in pages_data:
@@ -510,7 +510,7 @@ class IngestionService:
         # We check the content of the line to see if it looks like a chapter/section heading
         text = getattr(line, "content", "") or str(line)
         import re
-        heading_pattern = re.compile(r"^((Chapter|Section|Topic|Module|Part)\s+\d+|^\d+[\s.:])\s*", re.IGNORECASE)
+        heading_pattern = re.compile(r"^(Chapter|Lesson|Unit|Section|Topic|Module|Part)\s+\d+\b", re.IGNORECASE)
         subheading_pattern = re.compile(r"^\d+\.\d+\s+", re.IGNORECASE)
 
         if heading_pattern.match(text.strip()):

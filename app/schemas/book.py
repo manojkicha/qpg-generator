@@ -4,7 +4,7 @@ from datetime import datetime
 from enum import Enum
 from uuid import UUID
 from typing import Optional, List
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 class BookStatus(str, Enum):
     PROCESSING = "processing"
@@ -35,6 +35,13 @@ class BulkBookIngestRequest(BaseModel):
     tenant_id: str
     books: List[BulkBookItem]
 
+class ChapterResponse(BaseModel):
+    """A chapter teachers can select when creating an exam."""
+    chapter_id: str
+    book_id: str
+    chapter_number: int
+    name: str
+
 class BookResponse(BookBase):
     """Schema for returning a book record."""
     id: str
@@ -43,6 +50,12 @@ class BookResponse(BookBase):
 
     class Config:
         from_attributes = True
+
+    @field_validator("id", "tenant_id", "source_document_id", mode="before")
+    @classmethod
+    def _uuid_to_str(cls, value):
+        # PostgreSQL returns UUID objects for these columns
+        return str(value) if isinstance(value, UUID) else value
 
 class BookUploadResponse(BaseModel):
     """Schema for the initial upload response."""

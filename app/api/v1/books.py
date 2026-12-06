@@ -22,6 +22,20 @@ async def get_db():
     async with async_session_factory() as session:
         yield session
 
+async def _record_chapters(session: AsyncSession, book_id: str) -> None:
+    """Record the book's chapters for exam creation. A failure here doesn't fail
+    the book; chapters are synced again on first request."""
+    from app.models.book import Book
+    from app.services.chapter_service import ChapterService
+
+    try:
+        book = await session.get(Book, UUID(book_id))
+        if book:
+            await ChapterService().ensure_chapters(session, book)
+    except Exception as e:
+        logger.warning("Could not record chapters for book %s: %s", book_id, e)
+
+
 async def ingest_and_finalize_book(
     book_id: str,
     document_path: str,
@@ -43,6 +57,7 @@ async def ingest_and_finalize_book(
             # Step 2: Mark as ready
             await book_service.mark_ready(session, book_id)
             logger.info("Book %s successfully ingested and marked READY", book_id)
+            await _record_chapters(session, book_id)
         except Exception as e:
             logger.error("Ingestion failed for book %s: %s", book_id, e, exc_info=True)
             await book_service.mark_failed(session, book_id, str(e))
@@ -218,6 +233,7 @@ async def ingest_from_url_and_finalize_book(
             # 3. Mark as ready
             await book_service.mark_ready(session, book_id)
             logger.info("Book %s ingested from URL and marked READY", book_id)
+            await _record_chapters(session, book_id)
         except Exception as e:
             logger.error("URL ingestion failed for book %s: %s", book_id, e, exc_info=True)
             await book_service.mark_failed(session, book_id, str(e))

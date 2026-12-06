@@ -48,7 +48,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Create a non-root user for security
-RUN useradd -m appuser
+# The app writes downloaded PDFs to ./data and outputs to ./output (relative to WORKDIR),
+# so the working directory and those folders must be owned by the non-root user.
+RUN useradd -m appuser \
+    && mkdir -p /home/appuser/app/data /home/appuser/app/output \
+    && chown -R appuser:appuser /home/appuser/app
 USER appuser
 WORKDIR /home/appuser/app
 

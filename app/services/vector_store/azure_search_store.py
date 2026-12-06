@@ -66,12 +66,16 @@ class AzureAISearchStore(VectorStoreClient):
         document_id: str,
         top_k: int = 5,
         filter_category: Optional[str] = None,
+        filter_chapter: Optional[str] = None,
     ) -> list[VectorSearchResult]:
         client = self._get_client()
 
         filter_expr = f"source_document_id eq '{document_id}'"
         if filter_category:
             filter_expr += f" and topic eq '{filter_category}'"
+        if filter_chapter:
+            # OData string literals escape a single quote by doubling it
+            filter_expr += " and chapter eq '{}'".format(filter_chapter.replace("'", "''"))
 
         results = await client.search(
             search_text=query_text,
@@ -97,6 +101,35 @@ class AzureAISearchStore(VectorStoreClient):
 
         logger.info("Azure AI Search returned %d results", len(search_results))
         return search_results
+
+    async def count_chunks(self, document_id: str) -> int:
+        client = self._get_client()
+        results = await client.search(
+            search_text="*",
+            filter=f"source_document_id eq '{document_id}'",
+            include_total_count=True,
+            top=0,
+        )
+        return await results.get_count() or 0
+
+    async def list_chapters(self, document_id: str) -> list[str]:
+        client = self._get_client()
+        results = await client.search(
+            search_text="*",
+            filter=f"source_document_id eq '{document_id}'",
+            select=["chapter", "page_start"],
+        )
+
+        first_page: dict[str, float] = {}
+        async for r in results:
+            chapter = r.get("chapter")
+            if not chapter:
+                continue
+            page = r.get("page_start")
+            page = page if page is not None else float("inf")
+            first_page[chapter] = min(first_page.get(chapter, page), page)
+
+        return sorted(first_page, key=lambda c: (first_page[c], c))
 
     async def close(self) -> None:
         if self._client:

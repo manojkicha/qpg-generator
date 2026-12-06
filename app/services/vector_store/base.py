@@ -66,12 +66,28 @@ class VectorStoreClient(ABC):
         document_id: str,
         top_k: int = 5,
         filter_category: Optional[str] = None,
+        filter_chapter: Optional[str] = None,
     ) -> list[VectorSearchResult]:
-        """Retrieve the top_k most relevant chunks for a single document."""
+        """Retrieve the top_k most relevant chunks for a single document.
+
+        filter_chapter restricts results to chunks whose chapter equals it exactly.
+        """
+
+    @abstractmethod
+    async def list_chapters(self, document_id: str) -> list[str]:
+        """Distinct chapter names for a document, in reading order."""
 
     @abstractmethod
     async def count_chunks(self, document_id: str) -> int:
         """Count the number of chunks stored for a given document."""
+
+    async def get_document_chunks(self, document_id: str) -> list[tuple[str, str]]:
+        """(chunk_id, content) for a document in reading order. Optional per backend."""
+        raise NotImplementedError(f"{type(self).__name__} can't list document chunks")
+
+    async def set_chunk_chapters(self, document_id: str, chapters: dict[str, Optional[str]]) -> int:
+        """Overwrite the chapter label of the given chunks. Returns rows updated. Optional per backend."""
+        raise NotImplementedError(f"{type(self).__name__} can't update chunk chapters")
 
     async def close(self) -> None:
         """Release any held connections. Override where there's something to close."""
